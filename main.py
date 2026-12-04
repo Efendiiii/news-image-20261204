@@ -11,9 +11,10 @@ Standard library only. No network, no input files, no randomness.
 Contract:
   - source: entry.png in this script's directory
   - destination: $MAKEFUN_OUTPUT_DIR/entry.png (default /output/entry.png)
-  - the copy is verified: PNG signature checked up front, then the written
-    file is re-read and compared byte for byte with the source, and its
-    SHA-256 is printed so the produced bytes can be checked independently.
+  - the copy is verified: PNG signature checked up front, dimensions read
+    from the IHDR chunk must be 1024x1024, then the written file is
+    re-read and compared byte for byte with the source, and its SHA-256
+    is printed so the produced bytes can be checked independently.
 """
 
 import hashlib
@@ -53,7 +54,20 @@ def main():
     if head != SIGNATURE:
         return fail(source + " is not a PNG file")
 
+    with open(source, "rb") as handle:
+        handle.seek(len(SIGNATURE))
+        ihdr = handle.read(16)
+    if len(ihdr) != 16 or ihdr[4:8] != b"IHDR":
+        return fail(source + " has no IHDR chunk")
+    width = int.from_bytes(ihdr[8:12], "big")
+    height = int.from_bytes(ihdr[12:16], "big")
+    if (width, height) != (1024, 1024):
+        return fail("poster is %dx%d, expected 1024x1024" % (width, height))
+
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    if os.path.isfile(out_dir):
+        return fail("MAKEFUN_OUTPUT_DIR points to a file, not a directory: "
+                    + out_dir)
     try:
         os.makedirs(out_dir, exist_ok=True)
     except OSError as exc:
