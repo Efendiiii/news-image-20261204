@@ -1,59 +1,85 @@
 #!/usr/bin/env python3
-"""news-image-20261204 entry point.
+"""Entry point for the news-image-20261204 resubmit.
 
-Copies the pre-rendered poster (entry.png, sitting next to this file) into
-the make.fun output directory. Pure standard library, no network access.
+The poster is pre-rendered (entry.png, stored beside this file) because the
+competition asks for one image summing up a day of news. This script's only
+job is to place an exact copy of that poster into the output directory the
+harness provides.
 
-The output directory comes from the MAKEFUN_OUTPUT_DIR environment variable
-and defaults to /output. Before copying, the source file is checked to be a
-real PNG (magic bytes). After copying, the destination file is read back and
-compared byte-for-byte against the source, and the SHA-256 hex digest of the
-written file is printed — so a corrupted or truncated write is caught
-instead of silently passing, and the exact bytes produced can be checked
-against the known digest of the source poster.
+Standard library only. No network, no input files, no randomness.
+
+Contract:
+  - source: entry.png in this script's directory
+  - destination: $MAKEFUN_OUTPUT_DIR/entry.png (default /output/entry.png)
+  - the copy is verified: PNG signature checked up front, then the written
+    file is re-read and compared byte for byte with the source, and its
+    SHA-256 is printed so the produced bytes can be checked independently.
 """
 
 import hashlib
 import os
-import shutil
 import sys
 
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-SOURCE_NAME = "entry.png"
+SIGNATURE = b"\x89PNG\r\n\x1a\n"
+POSTER = "entry.png"
+CHUNK = 65536
 
 
-def main() -> int:
+def fail(message):
+    print("error: " + message, file=sys.stderr)
+    return 1
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            block = handle.read(CHUNK)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    source = os.path.join(here, SOURCE_NAME)
+    source = os.path.join(here, POSTER)
+
+    if not os.path.isfile(source):
+        return fail("poster not found: " + source)
 
     with open(source, "rb") as handle:
-        magic = handle.read(len(PNG_MAGIC))
-    if magic != PNG_MAGIC:
-        print("error: %s is not a PNG file" % source, file=sys.stderr)
-        return 1
+        head = handle.read(len(SIGNATURE))
+    if head != SIGNATURE:
+        return fail(source + " is not a PNG file")
 
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(out_dir, exist_ok=True)
-    target = os.path.join(out_dir, SOURCE_NAME)
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError as exc:
+        return fail("cannot create output directory %s: %s" % (out_dir, exc))
 
-    shutil.copyfile(source, target)
+    target = os.path.join(out_dir, POSTER)
+    try:
+        with open(source, "rb") as src, open(target, "wb") as dst:
+            while True:
+                block = src.read(CHUNK)
+                if not block:
+                    break
+                dst.write(block)
+    except OSError as exc:
+        return fail("copy failed: %s" % exc)
 
     if os.path.getsize(target) != os.path.getsize(source):
-        print("error: copied file size does not match source", file=sys.stderr)
-        return 1
+        return fail("copied file size does not match source")
 
-    with open(source, "rb") as handle:
-        source_bytes = handle.read()
-    with open(target, "rb") as handle:
-        target_bytes = handle.read()
-    if target_bytes != source_bytes:
-        print("error: copied file content does not match source", file=sys.stderr)
-        return 1
+    if sha256_of(target) != sha256_of(source):
+        return fail("copied file content does not match source")
 
-    digest = hashlib.sha256(target_bytes).hexdigest()
-    print("wrote %s (%d bytes, sha256 %s)" % (target, len(target_bytes), digest))
+    print("wrote %s (%d bytes, sha256 %s)"
+          % (target, os.path.getsize(target), sha256_of(target)))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
