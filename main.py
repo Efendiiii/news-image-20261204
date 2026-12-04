@@ -6,11 +6,14 @@ the make.fun output directory. Pure standard library, no network access.
 
 The output directory comes from the MAKEFUN_OUTPUT_DIR environment variable
 and defaults to /output. Before copying, the source file is checked to be a
-real PNG (magic bytes). After copying, the copy is verified to be the same
-size as the source, so a truncated write is caught instead of silently
-passing.
+real PNG (magic bytes). After copying, the destination file is read back and
+compared byte-for-byte against the source, and the SHA-256 hex digest of the
+written file is printed — so a corrupted or truncated write is caught
+instead of silently passing, and the exact bytes produced can be checked
+against the known digest of the source poster.
 """
 
+import hashlib
 import os
 import shutil
 import sys
@@ -39,7 +42,16 @@ def main() -> int:
         print("error: copied file size does not match source", file=sys.stderr)
         return 1
 
-    print("wrote %s (%d bytes)" % (target, os.path.getsize(target)))
+    with open(source, "rb") as handle:
+        source_bytes = handle.read()
+    with open(target, "rb") as handle:
+        target_bytes = handle.read()
+    if target_bytes != source_bytes:
+        print("error: copied file content does not match source", file=sys.stderr)
+        return 1
+
+    digest = hashlib.sha256(target_bytes).hexdigest()
+    print("wrote %s (%d bytes, sha256 %s)" % (target, len(target_bytes), digest))
     return 0
 
 
